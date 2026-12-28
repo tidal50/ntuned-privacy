@@ -105,7 +105,7 @@ button.btn[disabled]{background:#3a2012;cursor:default}
     if(!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v)){say.textContent="Check your email address, then try again.";email.setAttribute("aria-invalid","true");email.focus();return}
     email.removeAttribute("aria-invalid");go.disabled=true;go.textContent="Joining...";
     fetch("/join",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({email:v,src:src,website:$("site").value})})
-     .then(function(r){if(r.ok){email.blur();return done()}
+     .then(function(r){if(r.status===410)return location.reload();if(r.ok){email.blur();return done()}
        say.textContent=r.status===400?"Check your email address, then try again.":"That didn't save. Try again in a minute."})
      .catch(function(){say.textContent="You're offline. Connect, then try again."})
      .then(function(){go.disabled=false;go.textContent="Join the waitlist"});
