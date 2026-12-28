@@ -4,6 +4,7 @@ const KEY_HASH = "53b284a87fd3390108b9df60ef69295fe0f934b8842ee659746ac5f3dc82c3
 const LIST_HASH = "95c1897b27a01ebb4384bcd1140a4e23aa64fb15a037d8c5033a01c3b98641a6";
 const LIVE_FROM = 2; // the page turns into the download page once the App Store shows this version or newer
 const LOOKUP = "https://itunes.apple.com/lookup?id=6767306327&country=us";
+const STORE = "https://apps.apple.com/us/app/id6767306327";
 const SRC = /^(?:(?:yt|tt|ig|fb)[2-9]?|other)$/;
 const NAMES = { yt: "YouTube", tt: "TikTok", ig: "Instagram", fb: "Facebook", other: "Other or direct" };
 const TABLE = "CREATE TABLE IF NOT EXISTS clicks (day TEXT NOT NULL, src TEXT NOT NULL, kind TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, src, kind))";
@@ -38,9 +39,11 @@ async function join(request, env, url) {
 let live = null, asked = 0, note = "not asked yet";
 async function ask(env) {
   try {
-    const r = await fetch(LOOKUP, { signal: AbortSignal.timeout(5000), cf: { cacheTtl: 300 } });
-    const v = r.ok ? (await r.json()).results?.[0]?.version : null;
-    note = v ? "App Store shows " + v : "App Store check failed (" + r.status + ")";
+    const get = (u) => fetch(u, { signal: AbortSignal.timeout(6000), headers: { "user-agent": "nTuned-link-page/1.0" }, cf: { cacheTtl: 300 } });
+    const r = await get(LOOKUP);
+    let v = r.ok ? (await r.json()).results?.[0]?.version : null, s = r.status;
+    if (!v) { const p = await get(STORE); s += ", page " + p.status; if (p.ok) v = (await p.text()).match(/"Version (\d+(?:\.\d+)*)"/)?.[1]; }
+    note = v ? "App Store shows " + v : "App Store check failed (" + s + ")";
     if (v && parseInt(v, 10) >= LIVE_FROM) {
       await env.DB.prepare("INSERT INTO flags (name, value) VALUES ('live', ?1) ON CONFLICT (name) DO NOTHING").bind(v).run();
       live = true;
