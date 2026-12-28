@@ -68,8 +68,8 @@ async function check(request, env) {
   if (request.method !== "POST") return json({ error: "POST only" }, 405);
   const text = await request.text();
   let b; try { b = JSON.parse(text.slice(0, 1000)); } catch (e) { return json({ error: "bad request" }, 400); }
-  let email = String(b?.email || "").trim().toLowerCase(); const pass = String(b?.pass || ""), device = String(b?.device || "");
-  if ((!email && !/^[0-9a-f]{24}$/.test(pass)) || email.length > 254 || !/^[A-Za-z0-9-]{8,64}$/.test(device)) return json({ error: "bad request" }, 400);
+  let email = String(b?.email || "").trim().toLowerCase(); const code = String(b?.code || ""), device = String(b?.device || "");
+  if ((!email && !/^[A-Za-z0-9_-]{8,128}$/.test(code)) || email.length > 254 || !/^[A-Za-z0-9-]{8,64}$/.test(device)) return json({ error: "bad request" }, 400);
   if (email && await sha(email) === REVIEW_HASH) return json({ on: true }); // Apple's reviewer and our own tests
   for (const t of [LIST, FLAGS, CLAIMS, TRIES]) await env.DB.prepare(t).run();
   // Tries are counted under a scrambled address whose key changes every day. Yesterday's are deleted.
@@ -85,7 +85,7 @@ async function check(request, env) {
     await env.DB.prepare("DELETE FROM flags WHERE name LIKE 'salt %' AND name<?1").bind("salt " + today).run();
     return json(o);
   };
-  if (!email) email = await emailFor(env, pass); // came from their own link in the launch email
+  if (!email) email = await emailFor(env, code); // came from their own link in the launch email
   if (!email || !(await env.DB.prepare("SELECT 1 FROM waitlist WHERE email=?1").bind(email).all()).results.length) return miss({ on: false });
   await env.DB.prepare("INSERT INTO claims (email, device, day) SELECT ?1, ?2, ?3 WHERE NOT EXISTS (SELECT 1 FROM claims WHERE email=?1) ON CONFLICT (email, device) DO NOTHING").bind(email, device, today).run();
   const mine = (await env.DB.prepare("SELECT 1 FROM claims WHERE email=?1 AND device=?2").bind(email, device).all()).results.length;
