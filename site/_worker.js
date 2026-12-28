@@ -9,6 +9,7 @@ const SRC = /^(?:(?:yt|tt|ig|fb)[2-9]?|other)$/;
 const NAMES = { yt: "YouTube", tt: "TikTok", ig: "Instagram", fb: "Facebook", other: "Other or direct" };
 const TABLE = "CREATE TABLE IF NOT EXISTS clicks (day TEXT NOT NULL, src TEXT NOT NULL, kind TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, src, kind))";
 const LIST = "CREATE TABLE IF NOT EXISTS waitlist (email TEXT PRIMARY KEY, src TEXT NOT NULL, day TEXT NOT NULL)";
+const CODES = "CREATE TABLE IF NOT EXISTS codes (code TEXT PRIMARY KEY, email TEXT UNIQUE)";
 const FLAGS = "CREATE TABLE IF NOT EXISTS flags (name TEXT PRIMARY KEY, value TEXT NOT NULL)";
 const day = (back = 0) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(new Date(Date.now() - back * 864e5));
 const label = (s) => s === "other" ? NAMES.other : NAMES[s.slice(0, 2)] + (s[2] ? " " + s[2] : "");
@@ -18,21 +19,43 @@ async function count(env, src, kind) {
   try { await add(); } catch (e) { await env.DB.prepare(TABLE).run(); await add(); }
 }
 
-async function join(request, env, url) {
-  const no = (status) => new Response(null, { status });
-  if (request.method !== "POST") return no(405);
-  if (request.headers.get("origin") !== url.origin) return no(403);
+const no = (status) => new Response(null, { status });
+// Reads the form's JSON. Returns an error status, or the body with a checked, lowercase email.
+async function form(request, url) {
+  if (request.method !== "POST") return 405;
+  if (request.headers.get("origin") !== url.origin) return 403;
   const text = await request.text();
-  if (text.length > 1000) return no(400);
-  let b; try { b = JSON.parse(text); } catch (e) { return no(400); }
-  if (!b || typeof b !== "object") return no(400);
+  if (text.length > 1000) return 400;
+  let b; try { b = JSON.parse(text); } catch (e) { return 400; }
+  if (!b || typeof b !== "object") return 400;
+  const email = String(b.email || "").trim().toLowerCase();
+  if (email.length > 254 || !/^[a-z0-9][a-z0-9._%+'-]{0,63}@(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/.test(email)) return 400;
+  return { ...b, email };
+}
+
+async function join(request, env, ctx, url) {
+  const b = await form(request, url);
+  if (typeof b === "number") return no(b);
   if (b.website) return no(204); // hidden field, only bots fill it in
-  const email = String(b.email || "").trim().toLowerCase(), src = SRC.test(b.src) ? b.src : "other";
-  if (email.length > 254 || !/^[a-z0-9][a-z0-9._%+'-]{0,63}@(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/.test(email)) return no(400);
+  if (await isLive(env, ctx)) return no(410); // the waitlist, and its discount, close once the app is out
+  const src = SRC.test(b.src) ? b.src : "other";
   await env.DB.prepare(LIST).run();
-  const { results } = await env.DB.prepare("INSERT INTO waitlist (email, src, day) VALUES (?1, ?2, ?3) ON CONFLICT (email) DO NOTHING RETURNING src").bind(email, src, day()).all();
+  const { results } = await env.DB.prepare("INSERT INTO waitlist (email, src, day) VALUES (?1, ?2, ?3) ON CONFLICT (email) DO NOTHING RETURNING src").bind(b.email, src, day()).all();
   if (results.length) await count(env, src, "join");
-  return no(204); // same answer for a repeat, so nobody can test whose email is on the list
+  return no(204); // same answer for a repeat
+}
+
+// Gives each waitlist email one Apple one-time code, and the same code if they come back.
+async function claim(request, env, url) {
+  const b = await form(request, url);
+  if (typeof b === "number") return no(b);
+  await env.DB.prepare(LIST).run(); await env.DB.prepare(CODES).run();
+  if (!(await env.DB.prepare("SELECT 1 FROM codes LIMIT 1").all()).results.length) return no(425); // not open yet
+  if (!(await env.DB.prepare("SELECT 1 FROM waitlist WHERE email=?1").bind(b.email).all()).results.length) return no(404);
+  await env.DB.prepare("UPDATE codes SET email=?1 WHERE code=(SELECT code FROM codes WHERE email IS NULL LIMIT 1) AND NOT EXISTS (SELECT 1 FROM codes WHERE email=?1)").bind(b.email).run();
+  const { results } = await env.DB.prepare("SELECT code FROM codes WHERE email=?1").bind(b.email).all();
+  if (!results.length) return no(503); // out of codes
+  return Response.json({ url: "https://apps.apple.com/redeem?ctx=offercodes&id=6767306327&code=" + encodeURIComponent(results[0].code) }, { headers: { "cache-control": "no-store" } });
 }
 
 // Is 2.0 in the App Store? Asked at most every 10 minutes, in the background. Once yes, it's saved and stays yes.
@@ -135,7 +158,8 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.pathname === "/hit") return hit(request, env, url);
-    if (url.pathname === "/join") return join(request, env, url);
+    if (url.pathname === "/join") return join(request, env, ctx, url);
+    if (url.pathname === "/claim" && request.method === "POST") return claim(request, env, url);
     if (url.pathname.startsWith("/numbers/")) return numbers(env, url);
     if (url.pathname.startsWith("/waitlist/")) return waitlist(env, url);
     if (url.pathname === "/" || /^\/(?:yt|tt|ig|fb)[2-9]?\/?$/i.test(url.pathname)) return home(request, env, ctx, url);
