@@ -1,6 +1,7 @@
 // Counts visits, waitlist signups and App Store taps per link as daily totals: no IP address, no cookie.
 // The waitlist keeps the email, the link it came from and the date.
 const KEY_HASH = "53b284a87fd3390108b9df60ef69295fe0f934b8842ee659746ac5f3dc82c3bd";
+const REVIEW_HASH = "9942ee75848e791ae7cb75a84853f13592db77b1cd8ac5537dd15f79b71449bc";
 const LIST_HASH = "95c1897b27a01ebb4384bcd1140a4e23aa64fb15a037d8c5033a01c3b98641a6";
 const LIVE_FROM = 2; // the page turns into the download page once the App Store shows this version or newer
 const LOOKUP = "https://itunes.apple.com/lookup?id=6767306327&country=us";
@@ -9,7 +10,8 @@ const SRC = /^(?:(?:yt|tt|ig|fb)[2-9]?|other)$/;
 const NAMES = { yt: "YouTube", tt: "TikTok", ig: "Instagram", fb: "Facebook", other: "Other or direct" };
 const TABLE = "CREATE TABLE IF NOT EXISTS clicks (day TEXT NOT NULL, src TEXT NOT NULL, kind TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, src, kind))";
 const LIST = "CREATE TABLE IF NOT EXISTS waitlist (email TEXT PRIMARY KEY, src TEXT NOT NULL, day TEXT NOT NULL)";
-const CODES = "CREATE TABLE IF NOT EXISTS codes (code TEXT PRIMARY KEY, email TEXT UNIQUE)";
+const CLAIMS = "CREATE TABLE IF NOT EXISTS claims (email TEXT NOT NULL, device TEXT NOT NULL, day TEXT NOT NULL, PRIMARY KEY (email, device))";
+const TRIES = "CREATE TABLE IF NOT EXISTS tries (k TEXT PRIMARY KEY, day TEXT NOT NULL, n INTEGER NOT NULL)";
 const FLAGS = "CREATE TABLE IF NOT EXISTS flags (name TEXT PRIMARY KEY, value TEXT NOT NULL)";
 const day = (back = 0) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(new Date(Date.now() - back * 864e5));
 const label = (s) => s === "other" ? NAMES.other : NAMES[s.slice(0, 2)] + (s[2] ? " " + s[2] : "");
@@ -37,7 +39,7 @@ async function join(request, env, ctx, url) {
   const b = await form(request, url);
   if (typeof b === "number") return no(b);
   if (b.website) return no(204); // hidden field, only bots fill it in
-  if (await isLive(env, ctx)) return no(410); // the waitlist, and its discount, close once the app is out
+  if (await isLive(env, ctx)) return no(410); // the waitlist closes once the app is out
   const src = SRC.test(b.src) ? b.src : "other";
   await env.DB.prepare(LIST).run();
   const { results } = await env.DB.prepare("INSERT INTO waitlist (email, src, day) VALUES (?1, ?2, ?3) ON CONFLICT (email) DO NOTHING RETURNING src").bind(b.email, src, day()).all();
@@ -45,17 +47,35 @@ async function join(request, env, ctx, url) {
   return no(204); // same answer for a repeat
 }
 
-// Gives each waitlist email one Apple one-time code, and the same code if they come back.
-async function claim(request, env, url) {
-  const b = await form(request, url);
-  if (typeof b === "number") return no(b);
-  await env.DB.prepare(LIST).run(); await env.DB.prepare(CODES).run();
-  if (!(await env.DB.prepare("SELECT 1 FROM codes LIMIT 1").all()).results.length) return no(425); // not open yet
-  if (!(await env.DB.prepare("SELECT 1 FROM waitlist WHERE email=?1").bind(b.email).all()).results.length) return no(404);
-  await env.DB.prepare("UPDATE codes SET email=?1 WHERE code=(SELECT code FROM codes WHERE email IS NULL LIMIT 1) AND NOT EXISTS (SELECT 1 FROM codes WHERE email=?1)").bind(b.email).run();
-  const { results } = await env.DB.prepare("SELECT code FROM codes WHERE email=?1").bind(b.email).all();
-  if (!results.length) return no(503); // out of codes
-  return Response.json({ url: "https://apps.apple.com/redeem?ctx=offercodes&id=6767306327&code=" + encodeURIComponent(results[0].code) }, { headers: { "cache-control": "no-store" } });
+// The app asks: is this email on the waitlist? Each email works on up to 3 phones, for reinstalls and new phones.
+// Wrong guesses are limited, so nobody can fish for who is on the list.
+const sha = async (s) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)))].map((b) => b.toString(16).padStart(2, "0")).join("");
+async function check(request, env) {
+  const json = (o, status = 200) => Response.json(o, { status, headers: { "cache-control": "no-store" } });
+  if (request.method !== "POST") return json({ error: "POST only" }, 405);
+  const text = await request.text();
+  let b; try { b = JSON.parse(text.slice(0, 1000)); } catch (e) { return json({ error: "bad request" }, 400); }
+  const email = String(b?.email || "").trim().toLowerCase(), device = String(b?.device || "");
+  if (!email || email.length > 254 || !/^[A-Za-z0-9-]{8,64}$/.test(device)) return json({ error: "bad request" }, 400);
+  if (await sha(email) === REVIEW_HASH) return json({ on: true }); // Apple's reviewer and our own tests
+  for (const t of [LIST, FLAGS, CLAIMS, TRIES]) await env.DB.prepare(t).run();
+  // Tries are counted under a scrambled address whose key changes every day. Yesterday's are deleted.
+  const today = day(), hour = new Date().toISOString().slice(11, 13);
+  await env.DB.prepare("INSERT INTO flags (name, value) VALUES (?1, ?2) ON CONFLICT (name) DO NOTHING").bind("salt " + today, crypto.randomUUID()).run();
+  const salt = (await env.DB.prepare("SELECT value FROM flags WHERE name=?1").bind("salt " + today).all()).results[0].value;
+  const keys = [[await sha(salt + "ip" + request.headers.get("cf-connecting-ip")) + hour, 30], [await sha(salt + "device" + device), 10]];
+  for (const [k, max] of keys)
+    if (((await env.DB.prepare("SELECT n FROM tries WHERE k=?1").bind(k).all()).results[0]?.n || 0) >= max) return json({ error: "too many tries" }, 429);
+  const miss = async (o) => {
+    for (const [k] of keys) await env.DB.prepare("INSERT INTO tries (k, day, n) VALUES (?1, ?2, 1) ON CONFLICT (k) DO UPDATE SET n = n + 1").bind(k, today).run();
+    await env.DB.prepare("DELETE FROM tries WHERE day<?1").bind(today).run();
+    await env.DB.prepare("DELETE FROM flags WHERE name LIKE 'salt %' AND name<?1").bind("salt " + today).run();
+    return json(o);
+  };
+  if (!(await env.DB.prepare("SELECT 1 FROM waitlist WHERE email=?1").bind(email).all()).results.length) return miss({ on: false });
+  await env.DB.prepare("INSERT INTO claims (email, device, day) SELECT ?1, ?2, ?3 WHERE (SELECT COUNT(*) FROM claims WHERE email=?1) < 3 ON CONFLICT (email, device) DO NOTHING").bind(email, device, today).run();
+  const mine = (await env.DB.prepare("SELECT 1 FROM claims WHERE email=?1 AND device=?2").bind(email, device).all()).results.length;
+  return mine ? json({ on: true }) : miss({ on: false, used: true });
 }
 
 // Is 2.0 in the App Store? Asked at most every 10 minutes, in the background. Once yes, it's saved and stays yes.
@@ -159,7 +179,7 @@ export default {
     const url = new URL(request.url);
     if (url.pathname === "/hit") return hit(request, env, url);
     if (url.pathname === "/join") return join(request, env, ctx, url);
-    if (url.pathname === "/claim" && request.method === "POST") return claim(request, env, url);
+    if (url.pathname === "/api/waitlist-check") return check(request, env);
     if (url.pathname.startsWith("/numbers/")) return numbers(env, url);
     if (url.pathname.startsWith("/waitlist/")) return waitlist(env, url);
     if (url.pathname === "/" || /^\/(?:yt|tt|ig|fb)[2-9]?\/?$/i.test(url.pathname)) return home(request, env, ctx, url);
