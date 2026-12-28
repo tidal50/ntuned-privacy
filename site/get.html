@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>nTuned is out</title>
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#ff7a1a">
+<link rel="icon" href="/icon.png">
+<link rel="apple-touch-icon" href="/icon.png">
+<link rel="preload" href="/hanken-800.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+@font-face{font-family:Hanken;src:url(/hanken-500.woff2) format("woff2");font-weight:400 500;font-display:swap}
+@font-face{font-family:Hanken;src:url(/hanken-800.woff2) format("woff2");font-weight:700 800;font-display:swap}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;overflow:hidden;overscroll-behavior:none}
+html{background:#ff7a1a;-webkit-text-size-adjust:100%}
+body{color:#140a04;font:500 18px/1.42 Hanken,-apple-system,"Helvetica Neue",Arial,sans-serif;-webkit-font-smoothing:antialiased;
+ background:radial-gradient(95% 48% at 62% 56%,#ffae5c 0,#ff9645 38%,#ff7a1a 100%)}
+a{color:inherit}
+a:focus-visible{outline:3px solid #140a04;outline-offset:4px}
+main{position:relative;height:100vh;height:100dvh;display:grid;grid-template-rows:auto minmax(0,1fr) auto;
+ padding:calc(env(safe-area-inset-top) + 24px) 24px calc(env(safe-area-inset-bottom) + 18px)}
+.logo{display:block;width:118px;margin-left:-3px;fill:#140a04}
+h1{align-self:center;font-weight:800;font-size:min(21.2vw,12.4vh);line-height:.94;letter-spacing:-.05em;margin-left:-.05em}
+h1 span{display:block}
+.btn{display:block;text-align:center;background:#140a04;color:#fff;text-decoration:none;font-weight:700;font-size:19px;letter-spacing:-.01em;padding:19px 28px;border-radius:16px}
+.btn:active{background:#3a2012}
+.say{font-size:17px;line-height:1.35;margin-bottom:14px;max-width:26em}
+.note{font-size:14px;margin-top:6px;display:flex;justify-content:center;gap:28px}
+.note a{padding:8px 0}
+.tip{display:none;font-size:15px;margin-bottom:12px}
+.tip.on{display:block}
+@media(max-height:600px) and (max-width:759px){main{padding-top:16px}}
+@media(min-width:760px){
+ main{grid-template-rows:auto 1fr auto auto 1fr;padding:40px 6vw 32px}
+ .logo{width:150px}
+ h1{grid-row:3;font-size:min(11.4vw,25vh)}
+ h1 span{display:inline}h1 span:nth-child(3){display:block}h1 span:nth-child(3) b{font-weight:inherit}h1 span:nth-child(4){display:none}
+ .get{grid-row:4;margin-top:36px;justify-self:start}
+ .btn{padding:20px 40px}
+}
+@media(min-width:760px) and (max-height:560px){main{padding-top:20px}.logo{width:100px}h1{font-size:min(10vw,21vh)}.get{margin-top:16px}.btn{padding:14px 28px}}
+@media(min-width:760px){.wide{display:inline}}
+@media(max-width:759px){.wide{display:none}}
+</style>
+</head>
+<body>
+<main>
+ <svg class="logo" viewBox="112 338 826 334" role="img" aria-label="nTuned"><g class="ln"><path d="M212 440L452 434Q434 438 419 447Z"/><path d="M161 509L371 503L366 515Z"/><path d="M137 577L343 572L338 584Z"/><path d="M119 646L317 641L312 653Z"/></g><g><path d="M408 664C411 663 412 660 422 633C450 560 458 539 460 535C463 528 470 521 477 517L482 514L512 514C545 514 547 514 550 522C553 529 554 527 531 588C507 652 503 663 504 664C504 666 574 665 576 664C578 663 596 615 621 544C633 509 633 511 634 501C636 484 630 471 616 462C605 455 609 456 529 456L458 456L449 458C424 465 405 481 393 506C390 512 378 543 366 574C334 657 332 661 332 663C332 665 335 665 369 665C390 665 408 665 408 664Z"/><path d="M702 663C704 661 707 656 710 647C724 609 748 542 758 516C764 499 774 472 780 456C791 424 792 421 795 420C796 420 819 419 846 419C908 418 904 420 916 389C928 359 930 352 930 349L930 346L733 346C566 346 536 347 534 348C532 349 530 349 530 349C529 349 529 349 529 350C529 351 529 351 528 350C527 350 527 350 527 351C527 352 527 352 526 352C526 351 525 352 525 353C524 353 523 354 523 354C522 354 520 356 518 358C516 359 515 361 515 361C516 361 515 362 514 363C512 366 509 372 498 401C494 412 490 420 491 420C491 421 539 421 596 420L702 420L704 422C707 425 707 428 701 444C685 486 649 586 628 645C625 655 622 664 623 664C623 665 640 665 662 665C700 665 700 665 702 663Z"/></g></svg>
+ <h1 aria-label="nTuned is out."><span>nTuned </span><span>is out.</span></h1>
+ <div class="get">
+  <p class="say">Thanks for waiting. When the app asks to paste, tap <b>Allow Paste</b> so it knows you were on the waitlist.</p>
+  <a class="btn" id="get" href="https://apps.apple.com/app/apple-store/id6767306327?pt=128862214&amp;ct=waitlist&amp;mt=8">Get it on the App Store</a>
+  <p class="note"><a id="open" href="/">Already have it? Open nTuned</a></p>
+ </div>
+</main>
+<script>
+(function(){
+  var p=(/^\/w\/([0-9a-f]{24})\/?$/.exec(location.pathname)||[])[1];
+  if(!p){location.replace("/");return}
+  document.getElementById("open").href="ntuned://waitlist?pass="+p;
+  // The App Store drops anything on a link, so the pass travels on the clipboard. The app reads it once, with the person's OK.
+  document.getElementById("get").addEventListener("click",function(){
+    var u=location.origin+"/w/"+p,t=document.createElement("textarea");
+    t.value=u;t.readOnly=true;t.style.cssText="position:fixed;top:0;opacity:0;font-size:16px";document.body.appendChild(t);t.select();t.setSelectionRange(0,99);
+    var ok=false;try{ok=document.execCommand("copy")}catch(e){}
+    t.remove();if(!ok&&navigator.clipboard)navigator.clipboard.writeText(u).catch(function(){});
+  });
+})();
+</script>
+</body>
+</html>

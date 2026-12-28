@@ -44,6 +44,12 @@ button.btn{width:100%;border:0;font-family:inherit;line-height:1.42;cursor:point
 button.btn:focus-visible{outline:3px solid #140a04;outline-offset:4px}
 button.btn[disabled]{background:#3a2012;cursor:default}
 .off{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.quick{display:none;grid-template-columns:repeat(3,1fr);gap:8px}
+.typing .quick{display:grid}
+.typing .say:not(.err){display:none}
+.quick button{font:inherit;font-size:15px;font-weight:700;color:#140a04;background:none;border:2px solid #140a04;border-radius:12px;padding:10px 0;cursor:pointer;-webkit-appearance:none;appearance:none}
+.quick button:active{background:#140a04;color:#fff}
+.quick button:focus-visible{outline:3px solid #140a04;outline-offset:2px}
 .done form{display:none}
 .done .say{font-size:19px}
 .note{font-size:14px;margin-top:6px;display:flex;justify-content:center;gap:28px}
@@ -56,6 +62,7 @@ button.btn[disabled]{background:#3a2012;cursor:default}
  h1 span{display:inline}h1 span:nth-child(3){display:block}
  form{grid-template-columns:minmax(0,340px) auto}
  button.btn{width:auto}
+ .quick{grid-row:2;max-width:340px}
  .note{justify-content:flex-start}
  .get{grid-row:4;margin-top:36px;justify-self:start}
  .btn{padding:20px 40px}
@@ -73,6 +80,7 @@ button.btn[disabled]{background:#3a2012;cursor:default}
    <label class="off" for="email">Your email</label>
    <input id="email" name="email" type="email" inputmode="email" autocomplete="email" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="254" placeholder="Your email" required>
    <div class="off" aria-hidden="true"><input id="site" name="website" tabindex="-1" autocomplete="off"></div>
+   <div class="quick" id="quick" role="group" aria-label="Finish your email"><button type="button">@gmail.com</button><button type="button">@icloud.com</button><button type="button">@yahoo.com</button></div>
    <button class="btn" id="go" type="submit">Join the waitlist</button>
   </form>
   <p class="note"><a href="/privacy">Privacy Policy</a><a href="/terms">Terms of Service</a></p>
@@ -96,16 +104,22 @@ button.btn[disabled]{background:#3a2012;cursor:default}
     try{localStorage.setItem("waitlist","1")}catch(e){}
   }
   try{if(localStorage.getItem("waitlist"))done()}catch(e){}
+  // Tapping the box shows one-tap endings; the phone offers the saved email above its keyboard.
+  email.addEventListener("focus",function(){document.querySelector(".get").classList.add("typing")});
+  [].forEach.call($("quick").children,function(b){
+    b.addEventListener("pointerdown",function(e){e.preventDefault()}); // keeps the keyboard up
+    b.addEventListener("click",function(){var n=email.value.trim().split("@")[0];if(n)email.value=n+b.textContent;email.focus()});
+  });
   $("form").addEventListener("submit",function(e){
     e.preventDefault();
     if(go.disabled)return;
     var v=email.value.trim();
-    if(!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v)){say.textContent="Check your email address, then try again.";email.setAttribute("aria-invalid","true");email.focus();return}
+    if(!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v)){say.className="say err";say.textContent="Check your email address, then try again.";email.setAttribute("aria-invalid","true");email.focus();return}
     email.removeAttribute("aria-invalid");go.disabled=true;go.textContent="Joining...";
     fetch("/join",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({email:v,src:src,website:$("site").value})})
      .then(function(r){if(r.status===410)return location.reload();if(r.ok){email.blur();return done()}
-       say.textContent=r.status===400?"Check your email address, then try again.":"That didn't save. Try again in a minute."})
-     .catch(function(){say.textContent="You're offline. Connect, then try again."})
+       say.className="say err";say.textContent=r.status===400?"Check your email address, then try again.":"That didn't save. Try again in a minute."})
+     .catch(function(){say.className="say err";say.textContent="You're offline. Connect, then try again."})
      .then(function(){go.disabled=false;go.textContent="Join the waitlist"});
   });
 })();

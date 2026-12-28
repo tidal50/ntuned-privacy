@@ -47,6 +47,19 @@ async function join(request, env, ctx, url) {
   return no(204); // same answer for a repeat
 }
 
+// Each person's private download link is /w/<pass>. The pass is made from their email and a secret kept in the database.
+async function secret(env) {
+  await env.DB.prepare(FLAGS).run();
+  await env.DB.prepare("INSERT INTO flags (name, value) VALUES ('pass secret', ?1) ON CONFLICT (name) DO NOTHING").bind(crypto.randomUUID() + crypto.randomUUID()).run();
+  return (await env.DB.prepare("SELECT value FROM flags WHERE name='pass secret'").all()).results[0].value;
+}
+const passFor = async (s, email) => (await sha(s + email)).slice(0, 24);
+async function emailFor(env, pass) {
+  const s = await secret(env);
+  for (const r of (await env.DB.prepare("SELECT email FROM waitlist").all()).results) if (await passFor(s, r.email) === pass) return r.email;
+  return "";
+}
+
 // The app asks: is this email on the waitlist? Each email works on one phone only, so it can't be shared.
 // Wrong guesses are limited, so nobody can fish for who is on the list.
 const sha = async (s) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)))].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -55,9 +68,9 @@ async function check(request, env) {
   if (request.method !== "POST") return json({ error: "POST only" }, 405);
   const text = await request.text();
   let b; try { b = JSON.parse(text.slice(0, 1000)); } catch (e) { return json({ error: "bad request" }, 400); }
-  const email = String(b?.email || "").trim().toLowerCase(), device = String(b?.device || "");
-  if (!email || email.length > 254 || !/^[A-Za-z0-9-]{8,64}$/.test(device)) return json({ error: "bad request" }, 400);
-  if (await sha(email) === REVIEW_HASH) return json({ on: true }); // Apple's reviewer and our own tests
+  let email = String(b?.email || "").trim().toLowerCase(); const pass = String(b?.pass || ""), device = String(b?.device || "");
+  if ((!email && !/^[0-9a-f]{24}$/.test(pass)) || email.length > 254 || !/^[A-Za-z0-9-]{8,64}$/.test(device)) return json({ error: "bad request" }, 400);
+  if (email && await sha(email) === REVIEW_HASH) return json({ on: true }); // Apple's reviewer and our own tests
   for (const t of [LIST, FLAGS, CLAIMS, TRIES]) await env.DB.prepare(t).run();
   // Tries are counted under a scrambled address whose key changes every day. Yesterday's are deleted.
   const today = day(), hour = new Date().toISOString().slice(11, 13);
@@ -72,7 +85,8 @@ async function check(request, env) {
     await env.DB.prepare("DELETE FROM flags WHERE name LIKE 'salt %' AND name<?1").bind("salt " + today).run();
     return json(o);
   };
-  if (!(await env.DB.prepare("SELECT 1 FROM waitlist WHERE email=?1").bind(email).all()).results.length) return miss({ on: false });
+  if (!email) email = await emailFor(env, pass); // came from their own link in the launch email
+  if (!email || !(await env.DB.prepare("SELECT 1 FROM waitlist WHERE email=?1").bind(email).all()).results.length) return miss({ on: false });
   await env.DB.prepare("INSERT INTO claims (email, device, day) SELECT ?1, ?2, ?3 WHERE NOT EXISTS (SELECT 1 FROM claims WHERE email=?1) ON CONFLICT (email, device) DO NOTHING").bind(email, device, today).run();
   const mine = (await env.DB.prepare("SELECT 1 FROM claims WHERE email=?1 AND device=?2").bind(email, device).all()).results.length;
   return mine ? json({ on: true }) : miss({ on: false, used: true });
@@ -128,7 +142,8 @@ async function waitlist(env, url) {
   if (!(await keyOk(url, LIST_HASH))) return new Response("Not found", { status: 404 });
   await env.DB.prepare(LIST).run();
   const { results } = await env.DB.prepare("SELECT email, src, day FROM waitlist ORDER BY rowid DESC").all();
-  if (url.searchParams.has("csv")) return new Response("email,from,date\n" + results.map((r) => `${r.email},${label(r.src)},${r.day}`).join("\n") + "\n",
+  const s = url.searchParams.has("csv") ? await secret(env) : "";
+  if (s) return new Response("email,from,date,link\n" + (await Promise.all(results.map(async (r) => `${r.email},${label(r.src)},${r.day},${url.origin}/w/${await passFor(s, r.email)}`))).join("\n") + "\n",
     { headers: { ...PRIVATE, "content-type": "text/csv; charset=utf-8", "content-disposition": 'attachment; filename="ntuned-waitlist.csv"' } });
   const n = results.length;
   const rows = results.map((r) => `<tr><th scope="row">${esc(r.email)}<small>${label(r.src)}</small></th><td>${esc(r.day.slice(5).replace("-", "/"))}</td></tr>`).join("");
@@ -181,6 +196,10 @@ export default {
     if (url.pathname === "/join") return join(request, env, ctx, url);
     if (url.pathname === "/api/waitlist-check") return check(request, env);
     if (url.pathname.startsWith("/numbers/")) return numbers(env, url);
+    if (url.pathname.startsWith("/w/")) {
+      const r = await env.ASSETS.fetch(new Request(new URL("/get", url), { headers: request.headers }));
+      return new Response(r.body, { status: r.status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer", "x-robots-tag": "noindex" } });
+    }
     if (url.pathname.startsWith("/waitlist/")) return waitlist(env, url);
     if (url.pathname === "/" || /^\/(?:yt|tt|ig|fb)[2-9]?\/?$/i.test(url.pathname)) return home(request, env, ctx, url);
     return env.ASSETS.fetch(request);
