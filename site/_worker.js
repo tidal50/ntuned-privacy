@@ -47,7 +47,7 @@ async function join(request, env, ctx, url) {
   return no(204); // same answer for a repeat
 }
 
-// The app asks: is this email on the waitlist? Each email works on up to 3 phones, for reinstalls and new phones.
+// The app asks: is this email on the waitlist? Each email works on one phone only, so it can't be shared.
 // Wrong guesses are limited, so nobody can fish for who is on the list.
 const sha = async (s) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)))].map((b) => b.toString(16).padStart(2, "0")).join("");
 async function check(request, env) {
@@ -73,7 +73,7 @@ async function check(request, env) {
     return json(o);
   };
   if (!(await env.DB.prepare("SELECT 1 FROM waitlist WHERE email=?1").bind(email).all()).results.length) return miss({ on: false });
-  await env.DB.prepare("INSERT INTO claims (email, device, day) SELECT ?1, ?2, ?3 WHERE (SELECT COUNT(*) FROM claims WHERE email=?1) < 3 ON CONFLICT (email, device) DO NOTHING").bind(email, device, today).run();
+  await env.DB.prepare("INSERT INTO claims (email, device, day) SELECT ?1, ?2, ?3 WHERE NOT EXISTS (SELECT 1 FROM claims WHERE email=?1) ON CONFLICT (email, device) DO NOTHING").bind(email, device, today).run();
   const mine = (await env.DB.prepare("SELECT 1 FROM claims WHERE email=?1 AND device=?2").bind(email, device).all()).results.length;
   return mine ? json({ on: true }) : miss({ on: false, used: true });
 }
