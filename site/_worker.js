@@ -35,21 +35,27 @@ async function form(request, url) {
   return { ...b, email };
 }
 
-// The thank-you email goes out through a small script in the nTuned Gmail. Its address and password sit in the database
-// (flags "mailer" and "mailer key"), so nothing is sent until both are there. A failed send is tried again next time.
-const THANKED = "CREATE TABLE IF NOT EXISTS thanked (email TEXT PRIMARY KEY)";
+// The thank-you email goes out through a small script in the nTuned Gmail (its address is flags "mailer"; nothing is sent
+// without it). No password: the script asks /api/thank-ok first, which says yes once, and only for an address we just queued.
+const THANKS = "CREATE TABLE IF NOT EXISTS thanks (email TEXT PRIMARY KEY, sent INTEGER NOT NULL DEFAULT 0)";
 async function thank(env) {
-  await env.DB.prepare(FLAGS).run(); await env.DB.prepare(THANKED).run();
-  const f = Object.fromEntries((await env.DB.prepare("SELECT name, value FROM flags WHERE name IN ('mailer','mailer key')").all()).results.map((r) => [r.name, r.value]));
-  if (!f.mailer || !f["mailer key"]) return;
-  const todo = (await env.DB.prepare("SELECT email FROM waitlist WHERE email NOT IN (SELECT email FROM thanked) ORDER BY rowid LIMIT 5").all()).results;
+  await env.DB.prepare(FLAGS).run(); await env.DB.prepare(THANKS).run();
+  const url = (await env.DB.prepare("SELECT value FROM flags WHERE name='mailer'").all()).results[0]?.value;
+  if (!url) return;
+  const todo = (await env.DB.prepare("SELECT email FROM waitlist WHERE email NOT IN (SELECT email FROM thanks) ORDER BY rowid LIMIT 5").all()).results;
   for (const { email } of todo) {
-    // marked first, so two signups at once can't send it twice
-    if (!(await env.DB.prepare("INSERT INTO thanked (email) VALUES (?1) ON CONFLICT (email) DO NOTHING RETURNING email").bind(email).all()).results.length) continue;
+    // queued first, so two signups at once can't send it twice
+    if (!(await env.DB.prepare("INSERT INTO thanks (email) VALUES (?1) ON CONFLICT (email) DO NOTHING RETURNING email").bind(email).all()).results.length) continue;
     let ok = false;
-    try { ok = (await (await fetch(f.mailer, { method: "POST", body: JSON.stringify({ key: f["mailer key"], to: email }) })).text()) === "ok"; } catch (e) {}
-    if (!ok) { await env.DB.prepare("DELETE FROM thanked WHERE email=?1").bind(email).run(); return; }
+    try { ok = (await (await fetch(url, { method: "POST", body: JSON.stringify({ to: email }) })).text()) === "ok"; } catch (e) {}
+    if (!ok) { await env.DB.prepare("DELETE FROM thanks WHERE email=?1").bind(email).run(); return; } // tried again next signup
   }
+}
+async function thankOk(request, env) {
+  let email = ""; try { email = String(JSON.parse((await request.text()).slice(0, 500)).email || ""); } catch (e) {}
+  await env.DB.prepare(THANKS).run();
+  const { results } = await env.DB.prepare("UPDATE thanks SET sent=1 WHERE email=?1 AND sent=0 RETURNING email").bind(email).all();
+  return new Response(results.length ? "yes" : "no", { headers: { "cache-control": "no-store" } });
 }
 
 async function join(request, env, ctx, url) {
@@ -217,6 +223,7 @@ export default {
     const url = new URL(request.url);
     if (url.pathname === "/hit") return hit(request, env, url);
     if (url.pathname === "/join") return join(request, env, ctx, url);
+    if (url.pathname === "/api/thank-ok" && request.method === "POST") return thankOk(request, env);
     if (url.pathname === "/api/waitlist-check") return check(request, env);
     if (url.pathname.startsWith("/numbers/")) return numbers(env, url);
     if (url.pathname.startsWith("/w/")) {
