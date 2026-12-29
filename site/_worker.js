@@ -35,6 +35,23 @@ async function form(request, url) {
   return { ...b, email };
 }
 
+// The thank-you email goes out through a small script in the nTuned Gmail. Its address and password sit in the database
+// (flags "mailer" and "mailer key"), so nothing is sent until both are there. A failed send is tried again next time.
+const THANKED = "CREATE TABLE IF NOT EXISTS thanked (email TEXT PRIMARY KEY)";
+async function thank(env) {
+  await env.DB.prepare(FLAGS).run(); await env.DB.prepare(THANKED).run();
+  const f = Object.fromEntries((await env.DB.prepare("SELECT name, value FROM flags WHERE name IN ('mailer','mailer key')").all()).results.map((r) => [r.name, r.value]));
+  if (!f.mailer || !f["mailer key"]) return;
+  const todo = (await env.DB.prepare("SELECT email FROM waitlist WHERE email NOT IN (SELECT email FROM thanked) ORDER BY rowid LIMIT 5").all()).results;
+  for (const { email } of todo) {
+    // marked first, so two signups at once can't send it twice
+    if (!(await env.DB.prepare("INSERT INTO thanked (email) VALUES (?1) ON CONFLICT (email) DO NOTHING RETURNING email").bind(email).all()).results.length) continue;
+    let ok = false;
+    try { ok = (await (await fetch(f.mailer, { method: "POST", body: JSON.stringify({ key: f["mailer key"], to: email }) })).text()) === "ok"; } catch (e) {}
+    if (!ok) { await env.DB.prepare("DELETE FROM thanked WHERE email=?1").bind(email).run(); return; }
+  }
+}
+
 async function join(request, env, ctx, url) {
   const b = await form(request, url);
   if (typeof b === "number") return no(b);
@@ -42,8 +59,14 @@ async function join(request, env, ctx, url) {
   if (await isLive(env, ctx)) return no(410); // the waitlist closes once the app is out
   const src = SRC.test(b.src) ? b.src : "other";
   await env.DB.prepare(LIST).run();
+  // at most 10 signups an hour from one network, so the form can't be used to mail strangers
+  await env.DB.prepare(TRIES).run();
+  const k = "join " + await sha(day() + new Date().toISOString().slice(11, 13) + request.headers.get("cf-connecting-ip"));
+  const { results: n } = await env.DB.prepare("INSERT INTO tries (k, day, n) VALUES (?1, ?2, 1) ON CONFLICT (k) DO UPDATE SET n = n + 1 RETURNING n").bind(k, day()).all();
+  await env.DB.prepare("DELETE FROM tries WHERE day<?1").bind(day()).run();
+  if (n[0].n > 10) return no(429);
   const { results } = await env.DB.prepare("INSERT INTO waitlist (email, src, day) VALUES (?1, ?2, ?3) ON CONFLICT (email) DO NOTHING RETURNING src").bind(b.email, src, day()).all();
-  if (results.length) await count(env, src, "join");
+  if (results.length) { await count(env, src, "join"); ctx.waitUntil(thank(env).catch(() => {})); }
   return no(204); // same answer for a repeat
 }
 
